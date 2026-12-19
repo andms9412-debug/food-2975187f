@@ -155,6 +155,14 @@ let reset1=null, reset2=null;
 const HAND='"LXGW WenKai TC","PingFang TC",sans-serif';
 let fontDrawTimer=null, fontDrawRequest=0;
 const FONT_WAIT_MS=1800;
+const EXPORT_FONT_WAIT_MS=20000;   // 匯出時等字型最多 20 秒（手機網路慢時 1.8 秒不夠）
+const CANVAS_FONTS=[
+  '700 72px "LXGW WenKai TC"',
+  '40px "LXGW WenKai TC"',
+  '38px "LXGW WenKai TC"',
+  '34px "LXGW WenKai TC"',
+  '30px "LXGW WenKai TC"'
+];
 const ACCENTS=['#f0b429','#f2784b','#e63946','#2a9d8f','#3a86ff','#8d6e63'];
 
 // swatches
@@ -308,14 +316,14 @@ function getCanvasText(){
 function ensureFontsForCurrentText(){
   if(!document.fonts||!document.fonts.load)return Promise.resolve();
   const text=getCanvasText()||'店家名稱';
-  const fonts=[
-    '700 72px "LXGW WenKai TC"',
-    '40px "LXGW WenKai TC"',
-    '38px "LXGW WenKai TC"',
-    '34px "LXGW WenKai TC"',
-    '30px "LXGW WenKai TC"'
-  ];
-  return Promise.all(fonts.map(font=>document.fonts.load(font,text))).then(()=>document.fonts.ready);
+  return Promise.all(CANVAS_FONTS.map(font=>document.fonts.load(font,text))).then(()=>document.fonts.ready);
+}
+
+// 檢查目前畫布上所有字是否都已載入手寫字型（含 700 粗體標題）
+function fontsReadyForCurrentText(){
+  if(!document.fonts||!document.fonts.check)return true;
+  const text=getCanvasText()||'店家名稱';
+  try{return CANVAS_FONTS.every(font=>document.fonts.check(font,text));}catch(e){return true;}
 }
 
 function ensureFontsWithTimeout(ms=FONT_WAIT_MS){
@@ -345,8 +353,14 @@ async function drawForExport(){
   clearTimeout(fontDrawTimer);
   fontDrawTimer=null;
   ++fontDrawRequest;
-  await ensureFontsWithTimeout();
+  await ensureFontsWithTimeout(EXPORT_FONT_WAIT_MS);
   draw();
+  return fontsReadyForCurrentText();
+}
+
+// 字型晚到時自動重畫預覽，不會卡在系統字
+if(document.fonts&&document.fonts.addEventListener){
+  document.fonts.addEventListener('loadingdone',()=>draw());
 }
 
 // cover-fit draw with rounded corners + per-photo zoom/offset（框固定，調框內顯示）
@@ -490,7 +504,9 @@ downloadBtn.onclick=async()=>{
   const label=downloadBtn.textContent;
   downloadBtn.disabled=true;downloadBtn.textContent='⏳ 產生中…';downloadBtn.setAttribute('aria-busy','true');
   try{
-    await drawForExport();
+    downloadBtn.textContent='⏳ 載入字型中…';
+    const fontsOk=await drawForExport();
+    if(!fontsOk&&!confirm('手寫字型還沒完全載入（網路較慢），現在下載部分文字會變成系統字體。\n\n按「取消」稍等幾秒再下載（建議），按「確定」仍要下載。'))return;
     const url=cv.toDataURL('image/png');
     const name=(document.getElementById('store').value.trim()||'ig-post').replace(/\s+/g,'-')+'.png';
     const a=document.createElement('a');a.download=name;a.href=url;a.click();
